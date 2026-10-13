@@ -1,5 +1,6 @@
 //! Trust-on-first-use store for FDP device keys (spec §8.5).
-//! Maps camera serial number → trusted key fingerprint, persisted as JSON.
+//! Maps camera serial number (`types::device_key`) → trusted key fingerprint,
+//! persisted as JSON.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

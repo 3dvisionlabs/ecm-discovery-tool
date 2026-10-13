@@ -9,10 +9,21 @@ use fdp::{Body, Message};
 use tokio::net::UdpSocket;
 use tokio::time::{Instant, timeout_at};
 
-// Discovery: send at t = 0, 1, 2 s and collect until t = 3 s (spec §8.2)
-const DISCOVER_SENDS: u32 = 3;
+use crate::types;
+
+/// How a discovery cycle sends `discover` and how long it collects answers.
+#[derive(Clone, Copy)]
+pub struct Cycle {
+    sends: u32,
+    window: Duration,
+}
+
+/// One complete scan: send at t = 0, 1, 2 s and collect until t = 3 s (spec §8.2)
+pub const SCAN: Cycle = Cycle { sends: 3, window: Duration::from_secs(3) };
+/// Continuous scanning: one send per cycle, the next cycle makes up for a lost
+/// packet. The device answers within 1 s (spec §2.3).
+pub const POLL: Cycle = Cycle { sends: 1, window: Duration::from_millis(1500) };
 const DISCOVER_SPACING: Duration = Duration::from_secs(1);
-const DISCOVER_WINDOW: Duration = Duration::from_secs(3);
 // Targeted requests: the device must answer within 2.5 s (spec §4.3)
 const REQUEST_TIMEOUT: Duration = Duration::from_millis(2500);
 
@@ -134,7 +145,7 @@ async fn recv_until(sock: &UdpSocket, deadline: Instant) -> Option<Message> {
     }
 }
 
-async fn discover_on(local: LocalInterface) -> Vec<Discovered> {
+async fn discover_on(local: LocalInterface, cycle: Cycle) -> Vec<Discovered> {
     let sock = match open_socket(&local).await {
         Ok(sock) => sock,
         Err(err) => {
@@ -144,14 +155,14 @@ async fn discover_on(local: LocalInterface) -> Vec<Discovered> {
     };
 
     let start = Instant::now();
-    let end = start + DISCOVER_WINDOW;
+    let end = start + cycle.window;
     let mut ids = HashSet::new();
     let mut found = Vec::new();
     let mut sent = 0;
     loop {
         let now = Instant::now();
         let next_send = start + DISCOVER_SPACING * sent;
-        if sent < DISCOVER_SENDS && now >= next_send {
+        if sent < cycle.sends && now >= next_send {
             let msg = Message::new(fdp::DISCOVERY_VERSION, Body::Discover {});
             ids.insert(msg.id.clone());
             send_broadcast(&sock, &local, &msg).await;
@@ -161,7 +172,7 @@ async fn discover_on(local: LocalInterface) -> Vec<Discovered> {
         if now >= end {
             break;
         }
-        let wake = if sent < DISCOVER_SENDS { next_send.min(end) } else { end };
+        let wake = if sent < cycle.sends { next_send.min(end) } else { end };
         if let Some(msg) = recv_until(&sock, wake).await
             && matches!(msg.body, Body::Announce { .. })
             && ids.contains(&msg.id)
@@ -173,15 +184,15 @@ async fn discover_on(local: LocalInterface) -> Vec<Discovered> {
 }
 
 /// Run one discovery cycle on all interfaces. Returns after the collection
-/// window with one entry per device serial.
-pub async fn discover() -> Vec<Discovered> {
-    let tasks: Vec<_> = local_interfaces().into_iter().map(|local| tokio::spawn(discover_on(local))).collect();
+/// window with one entry per device (`types::device_key`).
+pub async fn discover(cycle: Cycle) -> Vec<Discovered> {
+    let tasks: Vec<_> = local_interfaces().into_iter().map(|local| tokio::spawn(discover_on(local, cycle))).collect();
 
-    let mut by_serial: HashMap<String, Vec<Discovered>> = HashMap::new();
+    let mut by_device: HashMap<String, Vec<Discovered>> = HashMap::new();
     for task in tasks {
         for d in task.await.unwrap_or_default() {
             if let Body::Announce { device, .. } = &d.message.body {
-                by_serial.entry(device.serial.clone()).or_default().push(d);
+                by_device.entry(types::device_key(&device.serial, &device.mac)).or_default().push(d);
             }
         }
     }
@@ -192,7 +203,7 @@ pub async fn discover() -> Vec<Discovered> {
         let reachable = d.announced_address().is_some_and(|ip| fdp::in_subnet(ip, &d.local.cidr));
         (if reachable { 0 } else { 2 }) + u8::from(is_virtual(&d.local))
     };
-    by_serial
+    by_device
         .into_values()
         .filter_map(|candidates| {
             let best = candidates.iter().map(score).min()?;

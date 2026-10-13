@@ -16,23 +16,28 @@ use tokio::time::{Instant, MissedTickBehavior, interval, interval_at, sleep, tim
 use crate::client::{self, Discovered, LocalInterface};
 use crate::mdns;
 use crate::trust::TrustStore;
-use crate::types::{Camera, CameraStatus, FdpInfo, now_ms};
+use crate::types::{Camera, CameraStatus, FdpInfo, device_key, fdp_camera_id, now_ms};
 
-/// How often to run a discovery scan
-const DISCOVERY_INTERVAL: Duration = Duration::from_secs(30);
+/// Continuous scanning: how often to send an FDP `discover`
+const FDP_POLL_INTERVAL: Duration = Duration::from_secs(2);
 /// How often to check camera health via TCP connect
-const HEALTH_CHECK_INTERVAL: Duration = Duration::from_secs(10);
+const HEALTH_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 /// TCP connect timeout per camera
 const TCP_TIMEOUT: Duration = Duration::from_secs(3);
-/// A camera that has not answered FDP or mDNS for this long counts as offline
-const STALE_AFTER: Duration = Duration::from_secs(2 * 30 + 5);
-/// Minimum time between two refreshes
-const REFRESH_THROTTLE: Duration = Duration::from_secs(2);
+/// An FDP camera that has not answered for this long counts as offline
+/// (if its web UI does not respond either)
+const FDP_STALE_AFTER: Duration = Duration::from_secs(10);
+/// The same for legacy cameras; continuous mDNS scanning reports a camera at
+/// least once per session
+const MDNS_STALE_AFTER: Duration = Duration::from_secs(2 * mdns::WATCH_SESSION.as_secs() + 5);
+/// Continuous scanning: remove cameras that have been offline for this long
+const REMOVE_OFFLINE_AFTER: Duration = Duration::from_secs(120);
 
 pub enum Event {
     Found(Camera),
     Updated(Camera),
-    /// Legacy mDNS entry merged into an FDP entry
+    /// Entry removed: a legacy mDNS entry merged into an FDP entry, or a
+    /// camera that was offline for too long
     Removed(String),
 }
 
@@ -51,24 +56,44 @@ struct Entry {
     meta: Option<FdpMeta>,
     /// Legacy cameras: when mDNS last reported them
     last_mdns: Option<Instant>,
+    /// Since when the camera is offline
+    offline_since: Option<Instant>,
+}
+
+impl Entry {
+    /// Call after every status change.
+    fn note_offline(&mut self) {
+        if self.camera.status != CameraStatus::Offline {
+            self.offline_since = None;
+        } else if self.offline_since.is_none() {
+            self.offline_since = Some(Instant::now());
+        }
+    }
 }
 
 #[derive(Default)]
 struct State {
     cameras: HashMap<String, Entry>,
-    /// Cameras dismissed by refresh — only re-shown if they pass a TCP check
+    /// Cameras removed for being offline. A legacy entry only comes back if it
+    /// passes a TCP check, since mDNS may still report it from its cache; an
+    /// FDP camera comes back with its next `announce`.
     dismissed: HashSet<String>,
     next_generation: u64,
-    refresh_blocked_until: Option<Instant>,
     fdp_running: bool,
 }
 
 impl State {
     fn insert(&mut self, camera: Camera, meta: Option<FdpMeta>, last_mdns: Option<Instant>) {
         self.next_generation += 1;
-        let entry = Entry { camera, generation: self.next_generation, meta, last_mdns };
+        let mut entry = Entry { camera, generation: self.next_generation, meta, last_mdns, offline_since: None };
+        entry.note_offline();
         self.cameras.insert(entry.camera.id.clone(), entry);
     }
+}
+
+/// Equal apart from `last_seen`, which changes with every successful check.
+fn same_camera(a: &Camera, b: &Camera) -> bool {
+    *a == Camera { last_seen: a.last_seen, ..b.clone() }
 }
 
 struct Inner {
@@ -102,12 +127,12 @@ fn status_for(camera: &Camera, meta: Option<&FdpMeta>, last_mdns: Option<Instant
     }
     if camera.fdp.is_none() {
         return match last_mdns {
-            Some(seen) if seen.elapsed() <= STALE_AFTER => CameraStatus::Unreachable,
+            Some(seen) if seen.elapsed() <= MDNS_STALE_AFTER => CameraStatus::Unreachable,
             _ => CameraStatus::Offline,
         };
     }
     match meta {
-        Some(meta) if meta.last_announce.elapsed() <= STALE_AFTER => {
+        Some(meta) if meta.last_announce.elapsed() <= FDP_STALE_AFTER => {
             if !camera.ip.is_empty() && fdp::in_subnet(&camera.ip, &meta.local.cidr) {
                 CameraStatus::Unreachable
             } else {
@@ -147,7 +172,7 @@ impl Scanner {
         });
     }
 
-    /// Wait until all scan tasks have finished, e.g. after `refresh`: then the
+    /// Wait until all scan tasks have finished, e.g. after `scan`: then the
     /// camera list reflects one complete scan.
     pub async fn settled(&self) {
         let mut rx = self.inner.pending.subscribe();
@@ -164,50 +189,39 @@ impl Scanner {
         }
     }
 
+    /// Scan continuously (app, `watch`) until the program ends.
     pub fn start(&self) {
         let s = self.clone();
         self.spawn(async move {
-            let mut timer = interval(DISCOVERY_INTERVAL);
+            let mut timer = interval(FDP_POLL_INTERVAL);
             timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
             loop {
                 timer.tick().await;
-                s.run_discovery();
+                s.discover_fdp(client::POLL);
             }
         });
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.spawn(mdns::watch(tx));
+        self.spawn(self.clone().receive_mdns(rx));
         let s = self.clone();
         self.spawn(async move {
             let mut timer = interval_at(Instant::now() + HEALTH_CHECK_INTERVAL, HEALTH_CHECK_INTERVAL);
             timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
             loop {
                 timer.tick().await;
+                s.remove_offline();
                 s.check_all_cameras();
             }
         });
     }
 
-    pub fn refresh(&self) {
-        {
-            let mut st = self.state();
-            let now = Instant::now();
-            if st.refresh_blocked_until.is_some_and(|until| now < until) {
-                return;
-            }
-            st.refresh_blocked_until = Some(now + REFRESH_THROTTLE);
-
-            // Dismiss offline cameras — they won't reappear unless the TCP check passes.
-            // Cameras that still answer (other subnet, web UI down) stay.
-            let offline: Vec<String> = st
-                .cameras
-                .values()
-                .filter(|e| e.camera.status == CameraStatus::Offline)
-                .map(|e| e.camera.id.clone())
-                .collect();
-            for id in offline {
-                st.cameras.remove(&id);
-                st.dismissed.insert(id);
-            }
-        }
-        self.run_discovery();
+    /// Run one complete scan (FDP and mDNS) and check all known cameras;
+    /// `settled` waits for it.
+    pub fn scan(&self) {
+        self.discover_fdp(client::SCAN);
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.track(mdns::browse(tx));
+        self.track(self.clone().receive_mdns(rx));
         self.check_all_cameras();
     }
 
@@ -226,12 +240,12 @@ impl Scanner {
         Some((entry.camera.fdp.clone()?, entry.meta.as_ref()?.local.clone()))
     }
 
-    /// Run a discovery cycle after `delay`, e.g. after an IP change.
+    /// Run an FDP discovery cycle after `delay`, e.g. after an IP change.
     pub fn rediscover(&self, delay: Duration) {
         let s = self.clone();
         self.spawn(async move {
             sleep(delay).await;
-            s.run_discovery();
+            s.discover_fdp(client::SCAN);
         });
     }
 
@@ -242,38 +256,55 @@ impl Scanner {
             let Some(entry) = st.cameras.get_mut(id) else { return };
             let Some(info) = entry.camera.fdp.as_mut() else { return };
             info.key_trust =
-                self.inner.trust.lock().unwrap_or_else(|e| e.into_inner()).check(&info.serial, &info.key_fp);
+                self.inner.trust.lock().unwrap_or_else(|e| e.into_inner()).check(&info.key(), &info.key_fp);
             entry.camera.clone()
         };
         self.emit_all(vec![Event::Updated(camera)]);
     }
 
-    fn run_discovery(&self) {
-        self.discover_fdp();
-
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        self.track(mdns::browse(tx));
-        let s = self.clone();
-        self.track(async move {
-            while let Some((hostname, ip)) = rx.recv().await {
-                match ip {
-                    Some(ip) => s.add_camera(&hostname, ip),
-                    None => {
-                        let task = s.clone();
-                        s.track(async move {
-                            if let Some(ip) = mdns::resolve(&hostname).await {
-                                task.add_camera(&hostname, ip);
-                            }
-                        });
-                    }
+    async fn receive_mdns(self, mut rx: mpsc::UnboundedReceiver<mdns::Found>) {
+        while let Some((hostname, ip)) = rx.recv().await {
+            match ip {
+                Some(ip) => self.add_camera(&hostname, ip),
+                None => {
+                    let s = self.clone();
+                    self.track(async move {
+                        if let Some(ip) = mdns::resolve(&hostname).await {
+                            s.add_camera(&hostname, ip);
+                        }
+                    });
                 }
             }
-        });
+        }
+    }
+
+    /// Continuous scanning: drop cameras that have been offline for a while.
+    fn remove_offline(&self) {
+        let removed: Vec<String> = {
+            let mut st = self.state();
+            let ids: Vec<String> = st
+                .cameras
+                .values()
+                .filter(|e| e.offline_since.is_some_and(|since| since.elapsed() >= REMOVE_OFFLINE_AFTER))
+                .map(|e| e.camera.id.clone())
+                .collect();
+            for id in &ids {
+                let Some(entry) = st.cameras.remove(id) else { continue };
+                // mDNS may still report an FDP camera from its cache: as a
+                // legacy entry it must pass the TCP check first
+                if entry.camera.fdp.is_some() {
+                    st.dismissed.insert(format!("{}-{}", entry.camera.hostname, entry.camera.ip));
+                }
+                st.dismissed.insert(entry.camera.id);
+            }
+            ids
+        };
+        self.emit_all(removed.into_iter().map(Event::Removed).collect());
     }
 
     // --- Discovery via FDP (discovery-protocol.md) ---
 
-    fn discover_fdp(&self) {
+    fn discover_fdp(&self, cycle: client::Cycle) {
         {
             let mut st = self.state();
             if st.fdp_running {
@@ -283,23 +314,14 @@ impl Scanner {
         }
         let s = self.clone();
         self.track(async move {
-            // Check the web UI before showing the result: a camera in another
-            // subnet may well be reachable through a router, so the address
-            // alone must not decide the status (spec §8.3)
-            let checks: Vec<_> = client::discover()
+            let checks: Vec<_> = client::discover(cycle)
                 .await
                 .into_iter()
                 .map(|result| {
                     let s = s.clone();
                     // Runs inside a runtime task, so tokio::spawn finds the runtime
                     tokio::spawn(async move {
-                        let reachable = match &result.message.body {
-                            Body::Announce { device, net, .. } => match net.address.as_deref() {
-                                Some(address) => probe(fdp::strip_prefix(address), device.web.port).await,
-                                None => false,
-                            },
-                            _ => false,
-                        };
+                        let reachable = s.fdp_reachable(&result).await;
                         s.add_fdp_camera(result, reachable);
                     })
                 })
@@ -311,13 +333,38 @@ impl Scanner {
         });
     }
 
+    /// Web UI check for an `announce`, before the result is shown: a camera in
+    /// another subnet may well be reachable through a router, so the address
+    /// alone must not decide the status (spec §8.3). A known camera at the same
+    /// address keeps the result of its health checks, so continuous scanning
+    /// does not connect on every `announce`.
+    async fn fdp_reachable(&self, discovered: &Discovered) -> bool {
+        let Body::Announce { device, net, .. } = &discovered.message.body else { return false };
+        let Some(ip) = net.address.as_deref().map(fdp::strip_prefix) else { return false };
+        let known = self
+            .state()
+            .cameras
+            .get(&fdp_camera_id(&device.serial, &device.mac))
+            .filter(|e| e.camera.ip == ip && e.camera.port == device.web.port)
+            .filter(|e| e.camera.status != CameraStatus::Offline)
+            .map(|e| e.camera.online);
+        match known {
+            Some(online) => online,
+            None => probe(ip, device.web.port).await,
+        }
+    }
+
     /// Add or update an FDP camera; `reachable` is the result of the TCP check.
     fn add_fdp_camera(&self, discovered: Discovered, reachable: bool) {
         let Body::Announce { device, net, caps, set_ip, versions } = discovered.message.body else { return };
-        let id = format!("sn-{}", device.serial);
+        let id = fdp_camera_id(&device.serial, &device.mac);
         let ip = net.address.as_deref().map(fdp::strip_prefix).unwrap_or_default().to_string();
-        let key_trust =
-            self.inner.trust.lock().unwrap_or_else(|e| e.into_inner()).check(&device.serial, &device.key_fp);
+        let key_trust = self
+            .inner
+            .trust
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .check(&device_key(&device.serial, &device.mac), &device.key_fp);
         let mut events = Vec::new();
 
         {
@@ -368,8 +415,25 @@ impl Scanner {
             };
             camera.status = status_for(&camera, Some(&meta), None, reachable);
 
-            events.push(if existing.is_some() { Event::Updated(camera.clone()) } else { Event::Found(camera.clone()) });
-            st.insert(camera, Some(meta), None);
+            match st.cameras.get_mut(&id) {
+                // Same address: update in place, so running health checks still count
+                Some(entry) if entry.camera.ip == camera.ip && entry.camera.port == camera.port => {
+                    if !same_camera(&entry.camera, &camera) {
+                        events.push(Event::Updated(camera.clone()));
+                    }
+                    entry.camera = camera;
+                    entry.meta = Some(meta);
+                    entry.note_offline();
+                }
+                Some(_) => {
+                    events.push(Event::Updated(camera.clone()));
+                    st.insert(camera, Some(meta), None);
+                }
+                None => {
+                    events.push(Event::Found(camera.clone()));
+                    st.insert(camera, Some(meta), None);
+                }
+            }
         }
 
         self.emit_all(events);
@@ -405,7 +469,7 @@ impl Scanner {
                 return self.check_camera(&id);
             }
             if st.dismissed.contains(&id) {
-                // Dismissed by refresh — silently check if it's back online
+                // Removed while offline — silently check if it's back online
                 drop(st);
                 return self.check_camera_dismissed(new_camera());
             }
@@ -475,6 +539,7 @@ impl Scanner {
                 }
                 entry.camera.status = status;
                 entry.camera.online = reachable;
+                entry.note_offline();
                 entry.camera.clone()
             };
             s.emit_all(vec![Event::Updated(updated)]);

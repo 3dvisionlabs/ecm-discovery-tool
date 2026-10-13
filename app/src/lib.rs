@@ -74,13 +74,6 @@ fn get_cameras(state: State<AppState>) -> Vec<Camera> {
 }
 
 #[tauri::command]
-fn refresh(state: State<AppState>) {
-    if !state.demo {
-        state.scanner.refresh();
-    }
-}
-
-#[tauri::command]
 fn open_camera(app: AppHandle, state: State<AppState>, id: String) {
     let Some(camera) = state.scanner.get_by_id(&id) else { return };
     let default_port = if camera.scheme == "https" { 443 } else { 80 };
@@ -213,7 +206,6 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_cameras,
-            refresh,
             open_camera,
             prepare_set_ip,
             trust_camera,

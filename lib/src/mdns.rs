@@ -2,7 +2,8 @@
 //! whose instance name starts with `ecm-`.
 //!
 //! macOS: `dns-sd`, Linux: `avahi-browse`, Windows: raw mDNS query from an
-//! ephemeral port. All variants are compiled everywhere; `browse` picks one.
+//! ephemeral port. All variants are compiled everywhere; `browse` and `watch`
+//! pick one.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::process::Stdio;
@@ -14,12 +15,20 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::UdpSocket;
 use tokio::process::Command;
 use tokio::sync::mpsc::UnboundedSender;
-use tokio::time::{Instant, timeout, timeout_at};
+use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 const MDNS_MULTICAST: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 251);
 const MDNS_PORT: u16 = 5353;
 /// How long to collect mDNS browse results
 const BROWSE_DURATION: Duration = Duration::from_secs(5);
+/// `watch`: how long one browse runs before it is restarted. The system mDNS
+/// daemon reports new cameras right away; the restart lists its cache again,
+/// so a camera removed from the list comes back while it is announced.
+pub const WATCH_SESSION: Duration = Duration::from_secs(60);
+/// `watch` on Windows: no daemon listens for us, so the query is repeated
+const WATCH_QUERY_INTERVAL: Duration = Duration::from_secs(5);
+/// `watch`: pause after a browse that ended early (tool missing, daemon down)
+const WATCH_RETRY: Duration = Duration::from_secs(30);
 
 /// A camera found via mDNS: hostname (without `.local`) and, if the tool
 /// resolved it, its IPv4 address.
@@ -34,19 +43,39 @@ fn strip_local(name: &str) -> &str {
     name.strip_suffix(".local").unwrap_or(name)
 }
 
+/// One scan: report the cameras known now.
 pub async fn browse(tx: UnboundedSender<Found>) {
     if cfg!(target_os = "macos") {
-        browse_dns_sd(tx).await;
+        browse_dns_sd(tx, BROWSE_DURATION).await;
     } else if cfg!(windows) {
-        browse_packet(tx).await;
+        browse_packet(tx, BROWSE_DURATION).await;
     } else {
-        browse_avahi(tx).await;
+        browse_avahi(tx, None).await;
     }
 }
 
-/// macOS: `dns-sd -B` streams continuously, so stop it after BROWSE_DURATION.
+/// Continuous scanning: report cameras as they appear, until the receiver is
+/// dropped. A camera may be reported again at any time.
+pub async fn watch(tx: UnboundedSender<Found>) {
+    while !tx.is_closed() {
+        let length = if cfg!(windows) { WATCH_QUERY_INTERVAL } else { WATCH_SESSION };
+        let started = Instant::now();
+        if cfg!(target_os = "macos") {
+            browse_dns_sd(tx.clone(), length).await;
+        } else if cfg!(windows) {
+            browse_packet(tx.clone(), length).await;
+        } else {
+            browse_avahi(tx.clone(), Some(length)).await;
+        }
+        if started.elapsed() < length / 2 {
+            sleep(WATCH_RETRY).await;
+        }
+    }
+}
+
+/// macOS: `dns-sd -B` streams continuously, so stop it after `duration`.
 /// The instance name for SSH services equals the hostname.
-async fn browse_dns_sd(tx: UnboundedSender<Found>) {
+async fn browse_dns_sd(tx: UnboundedSender<Found>, duration: Duration) {
     let child = Command::new("dns-sd")
         .args(["-B", "_ssh._tcp", "local."])
         .stdout(Stdio::piped())
@@ -60,7 +89,7 @@ async fn browse_dns_sd(tx: UnboundedSender<Found>) {
     let Some(stdout) = child.stdout.take() else { return };
     let mut lines = BufReader::new(stdout).lines();
     let mut seen = std::collections::HashSet::new();
-    let deadline = Instant::now() + BROWSE_DURATION;
+    let deadline = Instant::now() + duration;
     while let Ok(Ok(Some(line))) = timeout_at(deadline, lines.next_line()).await {
         if let Some(hostname) = parse_dns_sd_line(&line)
             && seen.insert(hostname.clone())
@@ -81,14 +110,15 @@ fn parse_dns_sd_line(line: &str) -> Option<String> {
     is_camera(hostname).then(|| hostname.to_string())
 }
 
-/// Linux: `avahi-browse` one-shot discovery with resolved addresses.
-async fn browse_avahi(tx: UnboundedSender<Found>) {
-    let child = Command::new("avahi-browse")
-        .args(["-r", "-p", "-t", "_ssh._tcp"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn();
+/// Linux: `avahi-browse` with resolved addresses. Without `duration` it ends
+/// after the cache dump (`-t`), otherwise it streams until `duration`.
+async fn browse_avahi(tx: UnboundedSender<Found>, duration: Option<Duration>) {
+    let mut args = vec!["-r", "-p", "_ssh._tcp"];
+    if duration.is_none() {
+        args.push("-t");
+    }
+    let child =
+        Command::new("avahi-browse").args(args).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn();
     let mut child = match child {
         Ok(child) => child,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
@@ -99,7 +129,7 @@ async fn browse_avahi(tx: UnboundedSender<Found>) {
     let Some(stdout) = child.stdout.take() else { return };
     let mut lines = BufReader::new(stdout).lines();
     // -t ends after the cache dump; the limit only guards against a hanging daemon
-    let deadline = Instant::now() + 3 * BROWSE_DURATION;
+    let deadline = Instant::now() + duration.unwrap_or(3 * BROWSE_DURATION);
     while let Ok(Ok(Some(line))) = timeout_at(deadline, lines.next_line()).await {
         if let Some(found) = parse_avahi_line(&line) {
             let _ = tx.send(found);
@@ -127,7 +157,7 @@ fn parse_avahi_line(line: &str) -> Option<Found> {
 /// Uses an ephemeral source port (not 5353), so responses come back as unicast
 /// per RFC 6762 §5.5. This avoids binding to port 5353 and conflicts with
 /// other mDNS tools (e.g. Python zeroconf) running on the same machine.
-async fn browse_packet(tx: UnboundedSender<Found>) {
+async fn browse_packet(tx: UnboundedSender<Found>, duration: Duration) {
     let mut query = Packet::new_query(0);
     query.questions.push(Question::new(
         Name::new_unchecked("_ssh._tcp.local"),
@@ -145,7 +175,7 @@ async fn browse_packet(tx: UnboundedSender<Found>) {
         return eprintln!("mDNS send error: {err}");
     }
 
-    let deadline = Instant::now() + BROWSE_DURATION;
+    let deadline = Instant::now() + duration;
     let mut buf = [0u8; 9000];
     while let Ok(result) = timeout_at(deadline, sock.recv_from(&mut buf)).await {
         let Ok((n, _)) = result else { continue };

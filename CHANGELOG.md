@@ -5,6 +5,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [0.10.0-rc.1] - 2026-10-13
+
+### Changed
+- The app scans continuously: new cameras appear within a few seconds, and cameras that stay offline for 2 minutes are removed from the list automatically. The refresh button is gone. A "Scanning" indicator in the header shows that the search is running.
+- New icon for **Identify** (a flashing light)
+- Better readable text: regular instead of light font weight, brighter secondary text
+
+### Fixed
+- Cameras that report no serial number show "unknown" with a warning and are told apart by their MAC address; before, several such cameras were merged into one entry
+
+---
+
 ## [0.10.0-alpha.4] - 2026-09-29
 
 ### Changed

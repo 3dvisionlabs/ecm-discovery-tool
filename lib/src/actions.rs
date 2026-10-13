@@ -79,7 +79,7 @@ impl Actions {
 
         let (trust, pinned) = {
             let store = self.trust();
-            (store.check(&info.serial, &pending.fp), store.get(&info.serial))
+            (store.check(&info.key(), &pending.fp), store.get(&info.key()))
         };
         let fingerprint = pending.fp.clone();
         self.pending().insert(id.to_string(), pending);
@@ -98,7 +98,7 @@ impl Actions {
     pub fn trust_camera(&self, id: &str) -> bool {
         let Some((info, _)) = self.scanner.get_fdp(id) else { return false };
         let Some(fp) = self.pending().get(id).map(|p| p.fp.clone()) else { return false };
-        self.trust().trust(&info.serial, &fp);
+        self.trust().trust(&info.key(), &fp);
         self.scanner.update_key_trust(id);
         true
     }
@@ -126,7 +126,7 @@ impl Actions {
 
         // Never send credentials to an untrusted key (spec §8.5); the user trusts
         // it beforehand via `trust_camera`
-        if self.trust().check(&info.serial, &prepared.fp) != KeyTrust::Match {
+        if self.trust().check(&info.key(), &prepared.fp) != KeyTrust::Match {
             return SetIpResult::new("untrusted", status_message("untrusted", None, None));
         }
 
@@ -315,7 +315,7 @@ mod mock_tests {
 
             // Discovery takes 3 s; cameras appear after their TCP check, which
             // times out after 3 s for unreachable addresses
-            scanner.refresh();
+            scanner.scan();
             tokio::time::sleep(Duration::from_secs(7)).await;
             let cameras = scanner.get_all();
             let camera = |id: &str| cameras.iter().find(|c| c.id == id).unwrap_or_else(|| panic!("{id} not found"));

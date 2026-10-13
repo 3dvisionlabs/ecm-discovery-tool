@@ -24,8 +24,20 @@ pub enum KeyTrust {
     Mismatch,
 }
 
+/// Key of an FDP device in the trust store and when merging answers: its
+/// serial number (spec §4.1), or its MAC address if the serial number is not
+/// set (e.g. a device without `/data/serial`).
+pub fn device_key(serial: &str, mac: &str) -> String {
+    if serial.is_empty() { format!("mac-{}", mac.to_lowercase()) } else { serial.to_string() }
+}
+
+/// Camera list id of an FDP device.
+pub fn fdp_camera_id(serial: &str, mac: &str) -> String {
+    if serial.is_empty() { device_key(serial, mac) } else { format!("sn-{serial}") }
+}
+
 /// Present for cameras found via FDP (spec discovery-protocol.md).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FdpInfo {
     pub serial: String,
@@ -47,7 +59,13 @@ pub struct FdpInfo {
     pub local_cidr: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+impl FdpInfo {
+    pub fn key(&self) -> String {
+        device_key(&self.serial, &self.mac)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Camera {
     pub id: String,

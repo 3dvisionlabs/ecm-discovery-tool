@@ -17,8 +17,8 @@ The app uses two ways to find cameras at the same time:
 
 A camera that answers both ways is shown once.
 
-- New cameras appear automatically — no manual IP entry required
-- The web interface of every camera is checked every 10 seconds
+- The app scans continuously: new cameras appear within a few seconds, no manual IP entry required
+- The web interface of every camera is checked every 5 seconds; cameras that stay offline for 2 minutes are removed from the list
 - Clicking **Open** launches the camera's web interface (`https://<IP>`) in your default browser
 
 > The camera web interface default credentials are `admin` / `3dvl`.
@@ -105,7 +105,6 @@ If you prefer not to bypass OS security warnings, you can build the app yourself
    - **Amber dot, "Web UI not responding"** — the camera answers, but its web interface does not
    - **Grey dot, "Offline"** — the camera no longer answers
 4. Click **Open** to launch the camera's web interface in your browser
-5. Click the **↻ refresh** button to re-scan and remove offline cameras from the list
 
 ### Change IP
 
@@ -117,7 +116,7 @@ For cameras with a current firmware, **Change IP** sets the camera's network con
 
 ### Identify
 
-The **lamp button** makes the camera's status LEDs flash for 10 seconds, so you can tell which camera in the list is which. Only shown for cameras that support it.
+The **flashing light button** makes the camera's status LEDs flash for 10 seconds, so you can tell which camera in the list is which. Only shown for cameras that support it.
 
 ---
 

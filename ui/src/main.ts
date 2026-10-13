@@ -11,12 +11,11 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 const cameraList = $('camera-list');
 const emptyState = $('empty-state');
 const statusEl = $('status');
-const refreshBtn = $('refresh-btn');
 const toastEl = $('toast');
 
 const ICON_IDENTIFY = `
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"></path>
+    <path d="M8 21v-5a4 4 0 0 1 8 0v5M6 21h12M12 3v3M5.6 7.6l2 2M18.4 7.6l-2 2M3 15h2M19 15h2"></path>
   </svg>`;
 
 // --- Camera list ---
@@ -42,10 +41,14 @@ function stateLine(camera: Camera): { text: string; cls: string; title?: string 
 }
 
 /** Label/value rows above the IP line; only FDP cameras report them. */
-function detailRows(camera: Camera): [string, string][] {
+// Same text as NO_SERIAL in cli/src/main.rs
+const NO_SERIAL = 'The camera reports no serial number. It is identified by its MAC address instead.';
+
+/** Label, value and an optional warning (shown in amber, text as tooltip). */
+function detailRows(camera: Camera): [string, string, string?][] {
   const info = camera.fdp;
   if (!info) return [];
-  const rows: [string, string][] = [['Serial', info.serial]];
+  const rows: [string, string, string?][] = [info.serial ? ['Serial', info.serial] : ['Serial', 'unknown', NO_SERIAL]];
   if (info.model) rows.push(['Model', info.model]);
   if (info.fwVersion) rows.push(['Firmware', info.fwVersion]);
   return rows;
@@ -62,7 +65,9 @@ function render(): void {
     const address = camera.fdp?.net.address ?? camera.ip;
     const state = stateLine(camera);
     const details = detailRows(camera)
-      .map(([label, value]) => `<dt>${label}</dt><dd>${escapeHtml(value)}</dd>`)
+      .map(([label, value, warning]) => warning
+        ? `<dt>${label}</dt><dd class="warn" title="${escapeHtml(warning)}">⚠ ${escapeHtml(value)}</dd>`
+        : `<dt>${label}</dt><dd>${escapeHtml(value)}</dd>`)
       .join('');
     const incompatible = !!info && info.version === null;
     const versionHint = incompatible
@@ -184,19 +189,6 @@ async function identify(id: string): Promise<void> {
     render();
   }, duration);
 }
-
-function handleRefresh(): void {
-  refreshBtn.classList.add('spinning');
-  // Remove offline cameras on refresh
-  for (const [id, camera] of cameras) {
-    if (!camera.online && camera.status === 'offline') cameras.delete(id);
-  }
-  render();
-  api.refresh();
-  setTimeout(() => refreshBtn.classList.remove('spinning'), 2000);
-}
-
-refreshBtn.addEventListener('click', handleRefresh);
 
 const upsert = (camera: Camera) => {
   cameras.set(camera.id, camera);
@@ -435,7 +427,7 @@ function confirmTrust(camera: Camera, res: PrepareSetIpResult): Promise<boolean>
 
   trustDialog.classList.toggle('danger', changed);
   $('trust-title').textContent = changed ? 'Camera Key Changed' : 'New Camera';
-  $('trust-camera').textContent = `${camera.hostname} · S/N ${info.serial} · ${info.mac}`;
+  $('trust-camera').textContent = `${camera.hostname} · S/N ${info.serial || 'unknown'} · ${info.mac}`;
   $('trust-body').innerHTML = changed
     ? `<p class="trust-text">The key of this camera differs from the one you trusted before. This is expected
         after a factory reset of the camera. Otherwise, another device on the network may be pretending to be

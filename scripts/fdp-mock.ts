@@ -115,6 +115,13 @@ const cameras: MockCamera[] = [
     web: { scheme: 'https', port: 443 }, versions: [2],
     net: { interface: 'eth0', mode: 'static', address: '172.31.5.20/24', gateway: null, dns: [], fallback: null },
   }),
+  camera({
+    // Prototype without /data/serial: empty serial, so no model either; the
+    // app identifies it by its MAC address
+    serial: '', mac: '00:1b:c5:00:00:99', hostname: 'ecm-prototype', model: '', fw: '3.1.0',
+    caps: ['set_ip', 'identify'], setIp: 'enabled', onHost: false, web: { scheme: 'https', port: 443 },
+    net: { interface: 'eth0', mode: 'static', address: '192.168.7.7/24', gateway: null, dns: [], fallback: null },
+  }),
 ];
 
 // Keys persist across restarts (like the device key in /data); --new-keys simulates a factory reset
@@ -128,8 +135,9 @@ function loadKeys(): void {
     }
   }
   for (const cam of cameras) {
-    cam.key = stored[cam.serial] ? keyPairFromPrivate(Buffer.from(stored[cam.serial], 'hex')) : generateKeyPair();
-    stored[cam.serial] = cam.key.priv.toString('hex');
+    const id = cam.serial || cam.mac;
+    cam.key = stored[id] ? keyPairFromPrivate(Buffer.from(stored[id], 'hex')) : generateKeyPair();
+    stored[id] = cam.key.priv.toString('hex');
   }
   fs.writeFileSync(KEYS_FILE, JSON.stringify(stored, null, 2), { mode: 0o600 });
 }

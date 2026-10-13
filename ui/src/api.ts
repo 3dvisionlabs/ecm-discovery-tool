@@ -9,12 +9,9 @@ const on = <T>(event: string, callback: (payload: T) => void): Promise<UnlistenF
 export const api = {
   onCameraFound: (callback: (camera: Camera) => void) => on('cameras:found', callback),
   onCameraUpdated: (callback: (camera: Camera) => void) => on('cameras:updated', callback),
-  // Legacy mDNS entry merged into an FDP entry
+  // Legacy mDNS entry merged into an FDP entry, or offline for too long
   onCameraRemoved: (callback: (id: string) => void) => on('cameras:removed', callback),
   getCameras: () => invoke<Camera[]>('get_cameras'),
-  refresh: () => {
-    void invoke('refresh');
-  },
   openCamera: (id: string) => {
     void invoke('open_camera', { id });
   },

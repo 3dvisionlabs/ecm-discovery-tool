@@ -157,7 +157,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
 
 /// Run one scan and wait until it is complete.
 async fn scan(scanner: &Scanner) {
-    scanner.refresh();
+    scanner.scan();
     let _ = tokio::time::timeout(SCAN_TIMEOUT, scanner.settled()).await;
 }
 
@@ -184,7 +184,7 @@ fn matches(camera: &Camera, selector: &str) -> bool {
 /// complete scan, because FDP may still report the same camera.
 async fn find_camera(scanner: &Scanner, selector: &str) -> Result<Camera> {
     eprintln!("Searching for {selector}...");
-    scanner.refresh();
+    scanner.scan();
     let deadline = Instant::now() + SCAN_TIMEOUT;
     let settled = scanner.settled();
     tokio::pin!(settled);
@@ -224,11 +224,21 @@ fn status_label(camera: &Camera) -> &'static str {
     }
 }
 
+/// Same text as `NO_SERIAL` in `ui/src/main.ts`
+const NO_SERIAL: &str = "no serial number, identified by its MAC address";
+
+fn serial(info: &FdpInfo) -> &str {
+    if info.serial.is_empty() { "unknown" } else { &info.serial }
+}
+
 fn notes(camera: &Camera) -> String {
     let Some(info) = &camera.fdp else { return "older firmware (mDNS only)".into() };
     let mut notes = Vec::new();
     if info.key_trust == KeyTrust::Mismatch {
         notes.push("KEY CHANGED".to_string());
+    }
+    if info.serial.is_empty() {
+        notes.push(NO_SERIAL.into());
     }
     if info.version.is_none() {
         notes.push("incompatible protocol version".into());
@@ -248,7 +258,7 @@ fn print_table(cameras: &[Camera]) {
             status_label(c).into(),
             c.hostname.clone(),
             address(c).into(),
-            dash(info.map_or("", |i| &i.serial)),
+            info.map_or("-".into(), |i| serial(i).into()),
             dash(info.map_or("", |i| &i.model)),
             dash(info.map_or("", |i| &i.fw_version)),
             notes(c),
@@ -296,7 +306,8 @@ async fn watch(scanner: &Scanner, mut rx: mpsc::UnboundedReceiver<Event>, json: 
             Event::Found(c) => ("found", c),
             Event::Updated(c) => ("updated", c),
             Event::Removed(id) => {
-                // A legacy mDNS entry that turned out to be an FDP camera
+                // A legacy mDNS entry that turned out to be an FDP camera, or
+                // a camera that was offline for too long (it was printed as offline)
                 if json {
                     println!("{}", json!({ "event": "removed", "id": id }));
                 }
@@ -438,7 +449,7 @@ fn ask(question: &str) -> Result<bool> {
 fn confirm_trust(camera: &Camera, prepared: &PrepareSetIpResult, given: Option<&str>, interactive: bool) -> Result<()> {
     let info = camera.fdp.as_ref().expect("FDP camera");
     let fp = prepared.fingerprint.as_deref().unwrap_or_default();
-    eprintln!("\n{} · S/N {} · {}", camera.hostname, info.serial, info.mac);
+    eprintln!("\n{} · S/N {} · {}", camera.hostname, serial(info), info.mac);
     if prepared.trust == Some(KeyTrust::Mismatch) {
         eprintln!(
             "WARNING: The key of this camera differs from the one you trusted before. This is expected after a \
