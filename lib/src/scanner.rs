@@ -11,6 +11,7 @@ use fdp::Body;
 use tokio::net::TcpStream;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
+use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior, interval, interval_at, sleep, timeout};
 
 use crate::client::{self, Discovered, LocalInterface};
@@ -103,6 +104,8 @@ struct Inner {
     rt: Handle,
     /// Number of running scan tasks (discovery, resolving, TCP checks)
     pending: watch::Sender<usize>,
+    /// Continuous mDNS browse from `start`, for `shutdown`
+    mdns_watch: Mutex<Option<JoinHandle<()>>>,
 }
 
 /// Counts a scan task as finished when dropped, also if it panics.
@@ -152,10 +155,12 @@ impl Scanner {
     /// `rt`: the runtime the background tasks run on.
     pub fn new(trust: Arc<Mutex<TrustStore>>, emit: Emit, rt: Handle) -> Self {
         let (pending, _) = watch::channel(0);
-        Scanner { inner: Arc::new(Inner { state: Mutex::default(), trust, emit, rt, pending }) }
+        Scanner {
+            inner: Arc::new(Inner { state: Mutex::default(), trust, emit, rt, pending, mdns_watch: Mutex::default() }),
+        }
     }
 
-    fn spawn<F: Future + Send + 'static>(&self, task: F) -> tokio::task::JoinHandle<F::Output>
+    fn spawn<F: Future + Send + 'static>(&self, task: F) -> JoinHandle<F::Output>
     where
         F::Output: Send + 'static,
     {
@@ -201,7 +206,8 @@ impl Scanner {
             }
         });
         let (tx, rx) = mpsc::unbounded_channel();
-        self.spawn(mdns::watch(tx));
+        let mdns_watch = self.spawn(mdns::watch(tx));
+        *self.inner.mdns_watch.lock().unwrap_or_else(|e| e.into_inner()) = Some(mdns_watch);
         self.spawn(self.clone().receive_mdns(rx));
         let s = self.clone();
         self.spawn(async move {
@@ -213,6 +219,18 @@ impl Scanner {
                 s.check_all_cameras();
             }
         });
+    }
+
+    /// Stop the mDNS browse from `start` and wait until its process
+    /// (`avahi-browse`, `dns-sd`) is killed. Call before the program exits:
+    /// `exit` skips destructors, so `kill_on_drop` would not run and the
+    /// process would keep running.
+    pub async fn shutdown(&self) {
+        let mdns_watch = self.inner.mdns_watch.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(task) = mdns_watch {
+            task.abort();
+            let _ = task.await;
+        }
     }
 
     /// Run one complete scan (FDP and mDNS) and check all known cameras;

@@ -1,5 +1,8 @@
 //! Edge Camera Discovery — Tauri backend: window, commands and events.
 
+#[cfg(target_os = "linux")]
+mod appimage;
+
 use std::sync::{Arc, Mutex};
 
 use ecm_discovery_core::actions::Actions;
@@ -9,7 +12,7 @@ use ecm_discovery_core::types::{
     self, Camera, CameraStatus, FdpInfo, IdentifyResult, KeyTrust, PrepareSetIpResult, SetIpRequest, SetIpResult,
 };
 use fdp::{NetMode, NetState, StaticAddress};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 use tauri_plugin_opener::OpenerExt;
 
 const DEMO_ONLY: &str = "Not available in demo mode.";
@@ -79,6 +82,13 @@ fn open_camera(app: AppHandle, state: State<AppState>, id: String) {
     let default_port = if camera.scheme == "https" { 443 } else { 80 };
     let port = if camera.port == default_port { String::new() } else { format!(":{}", camera.port) };
     let url = format!("{}://{}{port}", camera.scheme, camera.ip);
+    #[cfg(target_os = "linux")]
+    if let Some(appdir) = appimage::appdir() {
+        if let Err(err) = appimage::open_url(&url, &appdir) {
+            eprintln!("Cannot open {url}: {err}");
+        }
+        return;
+    }
     if let Err(err) = app.opener().open_url(&url, None::<&str>) {
         eprintln!("Cannot open {url}: {err}");
     }
@@ -179,6 +189,14 @@ pub fn run() {
 
     builder
         .setup(move |app| {
+            // The configured background is the dark ground; in light mode it
+            // would flash before the page paints (ground colors: styles.css)
+            if let Some(window) = app.get_webview_window("main")
+                && let Ok(tauri::Theme::Light) = window.theme()
+            {
+                let _ = window.set_background_color(Some(tauri::window::Color(0xec, 0xec, 0xec, 0xff)));
+            }
+
             let trust_file = trust::default_file().ok_or("no config directory")?;
             let trust = Arc::new(Mutex::new(TrustStore::load(trust_file)));
 
@@ -212,6 +230,11 @@ pub fn run() {
             set_ip,
             identify
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Edge Camera Discovery");
+        .build(tauri::generate_context!())
+        .expect("error while running Edge Camera Discovery")
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                tauri::async_runtime::block_on(app.state::<AppState>().scanner.shutdown());
+            }
+        });
 }

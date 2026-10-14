@@ -18,54 +18,135 @@
   box-sizing: border-box;
 }
 
+/* Look of the camera web UI (ecm-ui, app/assets/css/main.css + app.config.ts):
+   same palette, same layers, Nuxt UI's button/badge/input/alert styles.
+   Layers: 0 "ground" (window), 1 "plate" (inset content panel),
+   2 "elevated" (cards, dialogs, toast). Light and dark follow the system. */
 :root {
-  --bg: #151C28;
-  --surface: #1e2636;
-  --surface-hover: #253040;
-  --border: #333B48;
-  --text: #ECECEC;
-  --text-muted: #9aa3b4;
-  --accent: #3FD5AC;
-  --accent-hover: #33b893;
-  --green: #3FD5AC;
-  --green-glow: rgba(63, 213, 172, 0.4);
-  --amber: #E8B04A;
-  --amber-glow: rgba(232, 176, 74, 0.4);
-  --red: #E5484D;
+  color-scheme: light dark;
+
+  --primary: #3fd5ac;
+  /* Text and icons in the primary color (primary-600 / -400 like ecm-ui's nav) */
+  --primary-text: #2bb893;
+  --warning: #f59e0b;
+  --warning-text: #d97706;
+  --error: #ef4444;
+  --error-text: #dc2626;
+
+  --ground: #ececec;
+  --bg: #f6f6f6;
+  --bg-elevated: #ffffff;
+  --bg-muted: #ececec;
+  --bg-accented: #dcdcdc;
+
+  --text: #151c28;
+  --text-muted: #667690;
+  --text-dimmed: #94a0b3;
+  --text-inverted: #ffffff;
+
+  --border: #c4cad5;
+  --border-muted: #dcdfe6;
+
+  --disabled-bg: #ececec;
+  --disabled-text: #989898;
+
+  --scrollbar: #c4cad5;
+  --scrollbar-hover: #acb5c4;
+
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04), 0 3px 8px -2px rgb(0 0 0 / 0.05), 0 10px 20px -8px rgb(0 0 0 / 0.05);
+  --shadow-plate: 0 1px 2px rgb(0 0 0 / 0.04), 0 6px 16px -4px rgb(0 0 0 / 0.07), 0 20px 40px -12px rgb(0 0 0 / 0.08);
+  --shadow-overlay: 0 12px 32px rgb(0 0 0 / 0.14);
+
   --mono: "SF Mono", Monaco, "Cascadia Code", monospace;
+}
+
+/* Shadows do not carry in the dark, so each layer is a real color step */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --primary-text: #4be0b4;
+    --warning: #fbbf24;
+    --warning-text: #fbbf24;
+    --error: #f87171;
+    --error-text: #f87171;
+
+    --ground: #0c1018;
+    --bg: #151c28;
+    --bg-elevated: #1e2531;
+    --bg-muted: #333b48;
+    --bg-accented: #444f60;
+
+    --text: #ffffff;
+    --text-muted: #acb5c4;
+    --text-dimmed: #7c8ba2;
+    --text-inverted: #151c28;
+
+    --border: #444f60;
+    --border-muted: #333b48;
+
+    --disabled-bg: #333b48;
+    --disabled-text: #667690;
+
+    --scrollbar: #556278;
+    --scrollbar-hover: #667690;
+
+    --shadow-card: none;
+    --shadow-plate: none;
+    --shadow-overlay: 0 16px 40px rgb(0 0 0 / 0.5);
+  }
 }
 
 body {
   font-family: 'Roboto Condensed', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   font-weight: 400;
-  background: var(--bg);
+  font-size: 15px;
+  background: var(--ground);
   color: var(--text);
   height: 100vh;
   overflow: hidden;
   user-select: none;
 }
 
+::selection {
+  background: var(--primary);
+  color: #ffffff;
+}
+
+/* Layer 1: the plate, inset from the window edge */
 #app {
   display: flex;
   flex-direction: column;
-  height: 100vh;
+  height: calc(100vh - 24px);
+  margin: 12px;
+  background: var(--bg);
+  border-radius: 16px;
+  box-shadow: var(--shadow-plate);
+  overflow: hidden;
 }
 
 header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--border);
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border-muted);
   -webkit-app-region: drag;
 }
 
 header h1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-family: 'Bebas Neue', sans-serif;
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 400;
-  color: var(--accent);
-  letter-spacing: 1.5px;
+  line-height: 1;
+  color: var(--text);
+}
+
+header h1 svg {
+  color: var(--primary);
+  flex-shrink: 0;
 }
 
 /* Scanning runs continuously; the dot breathes once per FDP poll (2 s) */
@@ -73,7 +154,7 @@ header h1 {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-muted);
 }
 
@@ -81,19 +162,19 @@ header h1 {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--primary);
   animation: breathe 2s ease-in-out infinite;
 }
 
 @keyframes breathe {
-  0%, 100% { opacity: 0.25; }
-  50% { opacity: 0.8; }
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .scan-ping {
     animation: none;
-    opacity: 0.6;
+    opacity: 0.7;
   }
 }
 
@@ -105,73 +186,65 @@ header h1 {
 main {
   flex: 1;
   overflow-y: auto;
-  padding: 12px 20px;
+  padding: 16px 20px;
 }
 
-/* Branded scrollbar */
-main::-webkit-scrollbar {
-  width: 10px;
+/* Slim scrollbars like ecm-ui */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
 }
 
-main::-webkit-scrollbar-track {
+::-webkit-scrollbar-track {
   background: transparent;
-  margin: 4px 0;
 }
 
-main::-webkit-scrollbar-thumb {
-  background: var(--text-muted);
-  border-radius: 5px;
-  border: 2px solid var(--bg);
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar);
+  border-radius: 3px;
 }
 
-main::-webkit-scrollbar-thumb:hover {
-  background: var(--accent);
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-hover);
 }
 
 #camera-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
+/* Layer 2: cards lift off the plate by shadow, without borders */
 .camera-row {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  transition: background 0.2s, border-color 0.2s;
-}
-
-.camera-row:hover {
-  background: var(--surface-hover);
-  border-color: var(--accent);
+  gap: 14px;
+  padding: 14px 16px;
+  background: var(--bg-elevated);
+  border-radius: 12px;
+  box-shadow: var(--shadow-card);
 }
 
 .status-dot {
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: var(--green);
-  box-shadow: 0 0 6px var(--green-glow), 0 0 12px var(--green-glow);
+  background: var(--primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 20%, transparent);
   flex-shrink: 0;
   transition: background 0.3s, box-shadow 0.3s;
 }
 
 .camera-row.status-offline .status-dot {
-  background: var(--text-muted);
+  background: var(--text-dimmed);
   box-shadow: none;
 }
 
 .camera-row.status-other-subnet .status-dot,
 .camera-row.status-unreachable .status-dot {
-  background: var(--amber);
-  box-shadow: 0 0 6px var(--amber-glow), 0 0 12px var(--amber-glow);
+  background: var(--warning);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 20%, transparent);
 }
-
-
 
 .camera-info {
   flex: 1;
@@ -182,8 +255,8 @@ main::-webkit-scrollbar-thumb:hover {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
-  font-weight: 700;
+  font-size: 15px;
+  font-weight: 600;
   color: var(--text);
   min-width: 0;
 }
@@ -200,8 +273,8 @@ main::-webkit-scrollbar-thumb:hover {
   grid-template-columns: max-content minmax(0, 1fr);
   column-gap: 10px;
   row-gap: 1px;
-  margin-top: 3px;
-  font-size: 12px;
+  margin-top: 4px;
+  font-size: 13px;
 }
 
 .camera-details dt {
@@ -210,41 +283,42 @@ main::-webkit-scrollbar-thumb:hover {
 
 .camera-details dd {
   margin: 0;
-  color: var(--text-muted);
+  color: var(--text);
   font-family: var(--mono);
+  font-size: 12px;
+  line-height: 18px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .camera-details dd.warn {
-  color: var(--amber);
+  color: var(--warning-text);
 }
 
-
+/* Nuxt UI badge, variant "soft" */
 .badge {
-  font-size: 10px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  padding: 1px 6px;
-  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  padding: 2px 8px;
+  border-radius: 6px;
   flex-shrink: 0;
 }
 
 .badge.danger {
-  color: var(--red);
-  border: 1px solid var(--red);
+  color: var(--error-text);
+  background: color-mix(in srgb, var(--error) 12%, transparent);
 }
 
 .badge.warn {
-  color: var(--amber);
-  border: 1px solid var(--amber);
+  color: var(--warning-text);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
 }
 
 .badge.muted {
   color: var(--text-muted);
-  border: 1px solid var(--border);
+  background: var(--bg-muted);
 }
 
 .badge[title] {
@@ -258,84 +332,98 @@ main::-webkit-scrollbar-thumb:hover {
   flex-shrink: 0;
 }
 
+/* Nuxt UI button: neutral "soft" by default, .primary/.danger "solid" */
 .btn {
-  background: none;
-  border: 1px solid var(--accent);
-  color: var(--accent);
-  padding: 6px 16px;
+  background: var(--bg-muted);
+  border: none;
+  color: var(--text);
+  padding: 6px 12px;
   border-radius: 6px;
   cursor: pointer;
   font-family: 'Roboto Condensed', sans-serif;
-  font-size: 13px;
-  font-weight: 700;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 20px;
   transition: background 0.2s, color 0.2s;
   flex-shrink: 0;
 }
 
-.btn:hover,
+.btn:hover {
+  background: color-mix(in srgb, var(--bg-accented) 75%, var(--bg-muted));
+}
+
 .btn.primary {
-  background: var(--accent);
-  color: var(--bg);
+  background: var(--primary);
+  color: var(--text-inverted);
 }
 
 .btn.primary:hover {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
+  background: color-mix(in srgb, var(--primary) 75%, transparent);
+}
+
+.btn.danger {
+  background: var(--error);
+  color: var(--text-inverted);
+}
+
+.btn.danger:hover {
+  background: color-mix(in srgb, var(--error) 75%, transparent);
+}
+
+.btn:focus-visible,
+.icon-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 .btn:disabled,
 .btn:disabled:hover {
-  background: none;
-  border-color: var(--border);
-  color: var(--text-muted);
-  cursor: default;
+  background: var(--disabled-bg);
+  color: var(--disabled-text);
+  cursor: not-allowed;
 }
 
 /* Change IP not possible: looks disabled, but a click explains why */
 .btn.unavailable,
 .btn.unavailable:hover {
-  background: none;
-  border-color: var(--border);
-  color: var(--text-muted);
+  background: var(--disabled-bg);
+  color: var(--disabled-text);
   cursor: help;
 }
 
-.btn.danger {
-  border-color: var(--red);
-  color: var(--red);
-}
-
-.btn.danger:hover {
-  background: var(--red);
-  color: var(--bg);
-}
-
 .icon-btn {
-  background: none;
-  border: 1px solid var(--border);
-  color: var(--text-muted);
+  background: var(--bg-muted);
+  border: none;
+  color: var(--text);
   border-radius: 6px;
-  padding: 5px 6px;
+  padding: 8px;
   cursor: pointer;
   display: flex;
   align-items: center;
-  transition: color 0.2s, border-color 0.2s;
+  transition: background 0.2s, color 0.2s;
 }
 
 .icon-btn:hover:not(:disabled) {
-  color: var(--accent);
-  border-color: var(--accent);
+  background: color-mix(in srgb, var(--bg-accented) 75%, var(--bg-muted));
 }
 
+/* While the camera LED flashes, a warning-colored fill breathes */
 .icon-btn.pulsing {
-  color: var(--amber);
-  border-color: var(--amber);
-  animation: pulse 0.6s ease-in-out infinite alternate;
+  color: var(--warning-text);
+  cursor: default;
+  animation: flash 1s ease-in-out infinite alternate;
 }
 
-@keyframes pulse {
-  from { opacity: 1; }
-  to { opacity: 0.4; }
+@keyframes flash {
+  from { background: color-mix(in srgb, var(--warning) 30%, transparent); }
+  to { background: color-mix(in srgb, var(--warning) 6%, transparent); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .icon-btn.pulsing {
+    animation: none;
+    background: color-mix(in srgb, var(--warning) 20%, transparent);
+  }
 }
 
 #empty-state {
@@ -353,23 +441,19 @@ main::-webkit-scrollbar-thumb:hover {
   display: none;
 }
 
-#empty-state p {
-  font-size: 14px;
-}
-
 .spinner {
   width: 32px;
   height: 32px;
-  border: 3px solid var(--border);
-  border-top-color: var(--accent);
+  border: 3px solid var(--bg-accented);
+  border-top-color: var(--primary);
   border-radius: 50%;
   animation: spin 1s linear infinite;
 }
 
 footer {
   padding: 10px 20px;
-  border-top: 1px solid var(--border);
-  font-size: 12px;
+  border-top: 1px solid var(--border-muted);
+  font-size: 13px;
   color: var(--text-muted);
 }
 
@@ -382,74 +466,67 @@ footer {
 #toast {
   position: fixed;
   left: 50%;
-  bottom: 48px;
+  bottom: 56px;
   transform: translateX(-50%);
-  max-width: calc(100% - 40px);
+  max-width: calc(100% - 64px);
   padding: 10px 16px;
   border-radius: 8px;
-  background: var(--surface-hover);
-  border: 1px solid var(--accent);
+  border-left: 3px solid var(--primary);
+  background: var(--bg-elevated);
   color: var(--text);
-  font-size: 13px;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
+  font-size: 14px;
+  box-shadow: var(--shadow-overlay), 0 0 0 1px var(--border-muted);
   z-index: 10;
 }
 
 #toast.error {
-  border-color: var(--red);
+  border-left-color: var(--error);
 }
 
-/* --- Change IP dialog --- */
+/* --- Dialogs (layer 2) --- */
 
 dialog {
   margin: auto;
   width: min(480px, calc(100vw - 32px));
   max-height: calc(100vh - 32px);
   overflow-y: auto;
-  background: var(--bg);
+  background: var(--bg-elevated);
   color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 20px;
-  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.6);
+  border: none;
+  border-radius: 12px;
+  padding: 24px;
+  box-shadow: var(--shadow-overlay), 0 0 0 1px var(--border-muted);
   user-select: none;
 }
 
 dialog::backdrop {
-  background: rgba(10, 14, 20, 0.7);
-}
-
-dialog::-webkit-scrollbar {
-  width: 10px;
-}
-
-dialog::-webkit-scrollbar-thumb {
-  background: var(--text-muted);
-  border-radius: 5px;
-  border: 2px solid var(--bg);
+  background: color-mix(in srgb, var(--bg-elevated) 75%, transparent);
 }
 
 dialog h2 {
-  font-family: 'Bebas Neue', sans-serif;
-  font-size: 22px;
-  font-weight: 400;
-  letter-spacing: 1.5px;
-  color: var(--accent);
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text);
 }
 
 dialog.danger h2 {
-  color: var(--red);
+  color: var(--error-text);
 }
 
 .trust-text {
   margin-top: 12px;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.trust-text strong {
+  color: var(--text);
 }
 
 .dlg-camera {
-  font-size: 13px;
-  font-weight: 700;
+  font-size: 14px;
+  font-weight: 500;
   margin-top: 4px;
 }
 
@@ -460,13 +537,13 @@ dialog.danger h2 {
   margin-top: 2px;
 }
 
+/* Nuxt UI alert, variant "soft" */
 .trust-box {
   margin-top: 16px;
-  padding: 10px 12px;
+  padding: 12px 14px;
   border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  font-size: 12px;
+  background: var(--bg-muted);
+  font-size: 13px;
   line-height: 1.45;
 }
 
@@ -485,16 +562,12 @@ dialog.danger h2 {
   user-select: text;
 }
 
-.trust-box.info {
-  border-color: var(--accent);
-}
-
 .trust-box.danger {
-  border-color: var(--red);
+  background: color-mix(in srgb, var(--error) 10%, transparent);
 }
 
 .trust-box.danger strong {
-  color: var(--red);
+  color: var(--error-text);
 }
 
 .suggestion {
@@ -502,11 +575,11 @@ dialog.danger h2 {
   align-items: center;
   gap: 12px;
   margin-top: 12px;
-  padding: 8px 12px;
-  border: 1px solid var(--amber);
+  padding: 8px 8px 8px 14px;
   border-radius: 8px;
-  font-size: 12px;
-  color: var(--amber);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  font-size: 13px;
+  color: var(--warning-text);
 }
 
 .suggestion span {
@@ -514,71 +587,112 @@ dialog.danger h2 {
 }
 
 .btn.small {
-  padding: 3px 12px;
-  font-size: 12px;
+  padding: 4px 10px;
+  font-size: 13px;
+  line-height: 16px;
 }
 
 .field-group {
-  margin-top: 16px;
+  margin-top: 18px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
+/* Static/DHCP as a segmented control, like ecm-ui's tabs */
 .mode-switch {
-  display: flex;
-  gap: 16px;
-  font-size: 13px;
-  font-weight: 700;
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 8px;
+  background: var(--bg-muted);
+  box-shadow: inset 0 0 0 1px var(--border-muted);
+  font-size: 14px;
+  font-weight: 500;
 }
 
 .mode-switch label {
   display: flex;
   align-items: center;
-  gap: 6px;
+  padding: 4px 14px;
+  border-radius: 6px;
+  color: var(--text-muted);
   cursor: pointer;
+  transition: background 0.2s, color 0.2s;
 }
 
+.mode-switch label:hover {
+  color: var(--text);
+}
+
+.mode-switch label:has(input:checked) {
+  background: var(--primary);
+  color: var(--text-inverted);
+}
+
+.mode-switch label:has(input:focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* The radio stays focusable and keyboard-operable, only invisible */
 .mode-switch input {
-  accent-color: var(--accent);
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
 }
 
 #static-fields,
 #dhcp-fields {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .field {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 12px;
-  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
   flex: 1;
 }
 
 .field em {
   font-style: normal;
-  opacity: 0.7;
+  font-weight: 400;
+  color: var(--text-muted);
 }
 
+/* Nuxt UI input, variant "soft" */
 .field input {
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--bg-muted);
+  border: none;
   border-radius: 6px;
   color: var(--text);
   padding: 7px 10px;
   font-family: var(--mono);
   font-size: 13px;
+  font-weight: 400;
   outline: none;
-  transition: border-color 0.2s;
+  transition: box-shadow 0.2s, background 0.2s;
   user-select: text;
 }
 
+.field input:hover {
+  background: color-mix(in srgb, var(--bg-muted) 80%, transparent);
+}
+
 .field input:focus {
-  border-color: var(--accent);
+  box-shadow: inset 0 0 0 2px var(--primary);
+}
+
+.field input::placeholder {
+  color: var(--text-dimmed);
+  font-style: italic;
 }
 
 .field input:disabled {
@@ -591,39 +705,39 @@ dialog.danger h2 {
 }
 
 .hint {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-muted);
 }
 
 .dlg-message {
-  margin-top: 14px;
-  padding: 8px 12px;
-  border-radius: 6px;
-  font-size: 13px;
+  margin-top: 16px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: 14px;
   white-space: pre-line;
 }
 
 .dlg-message.error {
-  color: var(--red);
-  border: 1px solid var(--red);
+  color: var(--error-text);
+  background: color-mix(in srgb, var(--error) 10%, transparent);
 }
 
 .dlg-message.success {
-  color: var(--accent);
-  border: 1px solid var(--accent);
+  color: var(--primary-text);
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
 }
 
 /* Waiting for the camera, or a neutral outcome */
 .dlg-message.info {
   color: var(--text);
-  border: 1px solid var(--border);
+  background: var(--bg-muted);
 }
 
 .dlg-actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  margin-top: 18px;
+  margin-top: 24px;
 }
 
 /* Secondary action on the left, e.g. "Factory default" */

@@ -109,7 +109,7 @@ function render(): void {
         <button class="btn setip-btn${setIpUnavailable ? ' unavailable' : needsFix ? ' primary' : ''}"${setIpUnavailable
           ? ` title="${escapeHtml(setIpUnavailable)}"`
           : ''}${preparing ? ' disabled' : ''}>${preparing ? 'Contacting...' : 'Change IP'}</button>
-        <button class="btn open-btn"${camera.online ? '' : ' disabled'}>Open</button>
+        <button class="btn primary open-btn"${camera.online ? '' : ' disabled'}>Open</button>
       </div>
     `;
 

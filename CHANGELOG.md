@@ -5,6 +5,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [0.10.0-rc.2] - 2026-10-14
+
+### Changed
+- New look matching the camera's web interface, with a light and a dark mode that follow the system setting
+
+### Fixed
+- **Open** did nothing in the AppImage on newer distributions (e.g. Fedora 44 with KDE Plasma)
+- Closing the app left a background search process running on Linux and macOS (with the AppImage, this also kept the AppImage itself running)
+
+---
+
 ## [0.10.0-rc.1] - 2026-10-13
 
 ### Changed
