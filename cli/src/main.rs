@@ -454,13 +454,16 @@ fn confirm_trust(camera: &Camera, prepared: &PrepareSetIpResult, given: Option<&
         eprintln!(
             "WARNING: The key of this camera differs from the one you trusted before. This is expected after a \
              factory reset of the camera. Otherwise, another device on the network may be pretending to be this \
-             camera. Only continue if you know that the camera was reset.\n  Previously trusted: {}\n  Now:                {fp}\n",
+             camera. The camera's web interface shows its fingerprint under Admin > Network > Discovery Tool. Only \
+             continue if the camera's web interface shows the new fingerprint.\n  \
+             Previously trusted: {}\n  New:                {fp}\n",
             prepared.pinned_fingerprint.as_deref().unwrap_or("?")
         );
     } else {
         eprintln!(
-            "This PC has not changed settings on this camera before. Its key is remembered, and you are warned if \
-             it ever changes.\n  Key fingerprint: {fp}\n"
+            "This PC has not changed settings on this camera before. Check that the camera's web interface shows \
+             the same fingerprint under Admin > Network > Discovery Tool. Its key is remembered, and you are warned \
+             if it ever changes.\n  Device key fingerprint: {fp}\n"
         );
     }
     if let Some(given) = given {
@@ -475,7 +478,8 @@ fn confirm_trust(camera: &Camera, prepared: &PrepareSetIpResult, given: Option<&
             "The camera key changed. Only if you know that the camera was reset, pass the new fingerprint with \
              --fingerprint."
         } else {
-            "The camera key is not trusted yet. Check the fingerprint and pass it with --fingerprint."
+            "The camera key is not trusted yet. Compare the fingerprint with the camera's web interface (Admin > \
+             Network > Discovery Tool) and pass it with --fingerprint."
         }
         .into());
     }

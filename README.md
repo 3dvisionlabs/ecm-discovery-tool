@@ -68,11 +68,15 @@ The distributed binaries are **not code-signed**. macOS and Windows will show a 
 
 ### macOS — Gatekeeper
 
-macOS will block the app with *"Edge Camera Discovery cannot be opened because it is from an unidentified developer."*
+macOS will block the app the first time you open it (*"Edge Camera Discovery" Not Opened* / *cannot be opened because it is from an unidentified developer*).
 
 **To open it:**
-1. In Finder, right-click (or Control-click) the app → **Open**
-2. Click **Open** in the confirmation dialog
+1. Open the app once and dismiss the warning (click **Done** / **OK**)
+2. Open **System Settings → Privacy & Security** and scroll down to the **Security** section
+3. Next to *"Edge Camera Discovery" was blocked…*, click **Open Anyway** and confirm with your password
+4. Click **Open Anyway** in the dialog that follows
+
+> On macOS 14 and earlier, right-click (or Control-click) the app → **Open** also works.
 
 You only need to do this once. After that, the app opens normally.
 
@@ -221,7 +225,7 @@ Only the command line tool; needs only Rust, no Node.js or WebKitGTK.
 
 ### Linux with fractional display scaling
 
-On Wayland, GTK3 only supports integer scale factors, so text in the app would look grainy at e.g. 110 % scaling. The app therefore runs via XWayland when it is available. Set `ECM_NATIVE_WAYLAND=1` to run it natively on Wayland.
+On Wayland, the app runs natively. GTK3 only supports integer scale factors there, so text can look slightly grainy at e.g. 110 % scaling. On KDE Plasma, which lets XWayland apps render at fractional scales themselves, set `ECM_XWAYLAND=1` to run the app via XWayland with sharp text.
 
 ---
 

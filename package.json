@@ -1,7 +1,7 @@
 {
   "name": "ecm-discovery",
   "productName": "Edge Camera Discovery",
-  "version": "0.10.0-rc.2",
+  "version": "0.10.0",
   "description": "Discover 3dvisionlabs ECM cameras on the local network",
   "private": true,
   "type": "module",
@@ -16,7 +16,7 @@
     "make": "tauri build",
     "test": "cargo test --workspace",
     "lint": "eslint .",
-    "icons": "tauri icon app-icon.png && rm -rf app/icons/android app/icons/ios app/icons/Square* app/icons/StoreLogo.png app/icons/64x64.png",
+    "icons": "tauri icon app-icon.svg && tauri icon app-icon-macos.svg -o target/icons-macos && cp target/icons-macos/icon.icns app/icons/ && rm -rf app/icons/android app/icons/ios app/icons/Square* app/icons/StoreLogo.png app/icons/64x64.png",
     "mock:fdp": "tsx scripts/fdp-mock.ts",
     "test:mock": "tsx scripts/mock/vectors.ts"
   },

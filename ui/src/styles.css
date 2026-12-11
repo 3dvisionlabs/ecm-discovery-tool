@@ -19,9 +19,9 @@
 }
 
 /* Look of the camera web UI (ecm-ui, app/assets/css/main.css + app.config.ts):
-   same palette, same layers, Nuxt UI's button/badge/input/alert styles.
-   Layers: 0 "ground" (window), 1 "plate" (inset content panel),
-   2 "elevated" (cards, dialogs, toast). Light and dark follow the system. */
+   same palette, Nuxt UI's button/badge/input/alert styles. Layers: the app's
+   content layer as window background (ecm-ui's darker nav layer is not used),
+   "elevated" for cards, dialogs, toast. Light and dark follow the system. */
 :root {
   color-scheme: light dark;
 
@@ -33,7 +33,6 @@
   --error: #ef4444;
   --error-text: #dc2626;
 
-  --ground: #ececec;
   --bg: #f6f6f6;
   --bg-elevated: #ffffff;
   --bg-muted: #ececec;
@@ -69,7 +68,6 @@
     --error: #f87171;
     --error-text: #f87171;
 
-    --ground: #0c1018;
     --bg: #151c28;
     --bg-elevated: #1e2531;
     --bg-muted: #333b48;
@@ -99,7 +97,7 @@ body {
   font-family: 'Roboto Condensed', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   font-weight: 400;
   font-size: 15px;
-  background: var(--ground);
+  background: var(--bg);
   color: var(--text);
   height: 100vh;
   overflow: hidden;
@@ -111,16 +109,32 @@ body {
   color: #ffffff;
 }
 
-/* Layer 1: the plate, inset from the window edge */
 #app {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 24px);
-  margin: 12px;
+  height: 100vh;
+}
+
+/* Linux: GTK draws shadow and border around a transparent window (CSD_CSS in
+   app/src/lib.rs, same radius), the page draws the rounded content.
+   Windows rounds the corners itself. */
+.os-linux body {
+  background: transparent;
+}
+
+.os-linux #app,
+.os-linux dialog::backdrop {
+  border-radius: 12px;
+}
+
+.os-linux #app {
   background: var(--bg);
-  border-radius: 16px;
-  box-shadow: var(--shadow-plate);
   overflow: hidden;
+}
+
+.os-linux.maximized #app,
+.os-linux.maximized dialog::backdrop {
+  border-radius: 0;
 }
 
 header {
@@ -130,7 +144,114 @@ header {
   gap: 12px;
   padding: 14px 20px;
   border-bottom: 1px solid var(--border-muted);
-  -webkit-app-region: drag;
+}
+
+/* Room for the traffic lights (trafficLightPosition in tauri.macos.conf.json) */
+.os-macos header {
+  padding-left: 100px;
+}
+
+/* Own window buttons (Linux, Windows); on Linux left and/or right, as the desktop sets them */
+.win-controls {
+  display: flex;
+}
+
+.win-controls:empty {
+  display: none;
+}
+
+.win-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  color: var(--text);
+  transition: background 0.2s, color 0.2s;
+}
+
+.win-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.win-btn .icon-restore,
+.maximized .win-btn .icon-maximize {
+  display: none;
+}
+
+.maximized .win-btn .icon-restore {
+  display: block;
+}
+
+/* Linux: round 24px buttons like GNOME, as far from the top as from the side
+   edge, with the icon theme's 16px icons (main.ts; own 15px icons otherwise) */
+.os-linux header.controls-left {
+  padding-left: 14px;
+}
+
+.os-linux header.controls-right {
+  padding-right: 14px;
+}
+
+.os-linux .win-controls {
+  gap: 8px;
+}
+
+/* Tinted with the text color, so it stands out from the background in light and dark */
+.os-linux .win-btn {
+  padding: 4px;
+  border-radius: 50%;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  cursor: pointer;
+}
+
+.os-linux .win-btn:hover {
+  background: color-mix(in srgb, currentColor 18%, transparent);
+}
+
+/* An icon theme icon as mask, so it takes the text color */
+.theme-icon {
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  -webkit-mask: var(--icon) center / 16px 16px no-repeat;
+  mask: var(--icon) center / 16px 16px no-repeat;
+}
+
+/* Windows: flat caption buttons in the top-right corner, full header height */
+.os-windows header {
+  padding-right: 0;
+}
+
+.os-windows .win-controls {
+  align-self: stretch;
+  margin: -14px 0;
+}
+
+/* The caption buttons' own icons: the Segoe icon font Windows draws them with */
+.os-windows .win-btn {
+  width: 46px;
+  font-family: 'Segoe Fluent Icons', 'Segoe MDL2 Assets';
+  font-size: 10px;
+}
+
+.os-windows .win-btn svg {
+  display: none;
+}
+
+.os-windows #win-minimize::before { content: '\E921'; }
+.os-windows #win-maximize::before { content: '\E922'; }
+.os-windows.maximized #win-maximize::before { content: '\E923'; }
+.os-windows #win-close::before { content: '\E8BB'; }
+
+.os-windows .win-btn:hover {
+  background: var(--bg-muted);
+}
+
+.os-windows #win-close:hover {
+  background: #c42b1c;
+  color: #ffffff;
 }
 
 header h1 {
@@ -149,12 +270,20 @@ header h1 svg {
   flex-shrink: 0;
 }
 
+/* Bebas Neue's capitals sit 1.1px above the middle of its line box (ascent 900,
+   descent 300, cap height 700 per 1000), so they look higher than the icon */
+header h1 span {
+  position: relative;
+  top: 1px;
+}
+
 /* Scanning runs continuously; the dot breathes once per FDP poll (2 s) */
 #scan-indicator {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  margin-left: auto;
+  font-size: 14px;
   color: var(--text-muted);
 }
 
@@ -187,6 +316,17 @@ main {
   flex: 1;
   overflow-y: auto;
   padding: 16px 20px;
+}
+
+/* Always reserve the scrollbar, so the cards end where the header content does */
+@supports (scrollbar-gutter: stable) {
+  main {
+    scrollbar-gutter: stable;
+  }
+
+  header {
+    padding-right: 26px; /* 20px + the 6px scrollbar */
+  }
 }
 
 /* Slim scrollbars like ecm-ui */
@@ -274,7 +414,7 @@ main {
   column-gap: 10px;
   row-gap: 1px;
   margin-top: 4px;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .camera-details dt {
@@ -285,7 +425,7 @@ main {
   margin: 0;
   color: var(--text);
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 18px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -298,9 +438,9 @@ main {
 
 /* Nuxt UI badge, variant "soft" */
 .badge {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
-  line-height: 16px;
+  line-height: 18px;
   padding: 2px 8px;
   border-radius: 6px;
   flex-shrink: 0;
@@ -453,7 +593,7 @@ main {
 footer {
   padding: 10px 20px;
   border-top: 1px solid var(--border-muted);
-  font-size: 13px;
+  font-size: 14px;
   color: var(--text-muted);
 }
 
@@ -474,7 +614,7 @@ footer {
   border-left: 3px solid var(--primary);
   background: var(--bg-elevated);
   color: var(--text);
-  font-size: 14px;
+  font-size: 15px;
   box-shadow: var(--shadow-overlay), 0 0 0 1px var(--border-muted);
   z-index: 10;
 }
@@ -499,6 +639,10 @@ dialog {
   user-select: none;
 }
 
+dialog:focus {
+  outline: none;
+}
+
 dialog::backdrop {
   background: color-mix(in srgb, var(--bg-elevated) 75%, transparent);
 }
@@ -515,7 +659,7 @@ dialog.danger h2 {
 
 .trust-text {
   margin-top: 12px;
-  font-size: 14px;
+  font-size: 15px;
   line-height: 1.45;
   color: var(--text-muted);
 }
@@ -525,13 +669,13 @@ dialog.danger h2 {
 }
 
 .dlg-camera {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 500;
   margin-top: 4px;
 }
 
 .dlg-current {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-muted);
   font-family: var(--mono);
   margin-top: 2px;
@@ -543,7 +687,7 @@ dialog.danger h2 {
   padding: 12px 14px;
   border-radius: 8px;
   background: var(--bg-muted);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.45;
 }
 
@@ -556,7 +700,7 @@ dialog.danger h2 {
   display: block;
   margin-top: 2px;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text);
   word-break: break-all;
   user-select: text;
@@ -578,7 +722,7 @@ dialog.danger h2 {
   padding: 8px 8px 8px 14px;
   border-radius: 8px;
   background: color-mix(in srgb, var(--warning) 12%, transparent);
-  font-size: 13px;
+  font-size: 14px;
   color: var(--warning-text);
 }
 
@@ -588,8 +732,8 @@ dialog.danger h2 {
 
 .btn.small {
   padding: 4px 10px;
-  font-size: 13px;
-  line-height: 16px;
+  font-size: 14px;
+  line-height: 18px;
 }
 
 .field-group {
@@ -608,7 +752,7 @@ dialog.danger h2 {
   border-radius: 8px;
   background: var(--bg-muted);
   box-shadow: inset 0 0 0 1px var(--border-muted);
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 500;
 }
 
@@ -655,7 +799,7 @@ dialog.danger h2 {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
   color: var(--text);
   flex: 1;
@@ -675,7 +819,7 @@ dialog.danger h2 {
   color: var(--text);
   padding: 7px 10px;
   font-family: var(--mono);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 400;
   outline: none;
   transition: box-shadow 0.2s, background 0.2s;
@@ -705,7 +849,7 @@ dialog.danger h2 {
 }
 
 .hint {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--text-muted);
 }
 
@@ -713,7 +857,7 @@ dialog.danger h2 {
   margin-top: 16px;
   padding: 10px 14px;
   border-radius: 8px;
-  font-size: 14px;
+  font-size: 15px;
   white-space: pre-line;
 }
 

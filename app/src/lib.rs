@@ -76,6 +76,97 @@ fn get_cameras(state: State<AppState>) -> Vec<Camera> {
     if state.demo { demo_cameras() } else { state.scanner.get_all() }
 }
 
+/// Linux: the window button icons of the desktop's icon theme (Adwaita, Breeze,
+/// ...) as SVG markup by name: close, minimize, maximize, restore. Designed for
+/// 16px, so their lines match. Icons the theme lacks or has only as bitmap are
+/// left out; the page keeps its own for those.
+#[tauri::command]
+fn window_icons() -> std::collections::HashMap<String, String> {
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::*;
+        let Some(theme) = gtk::IconTheme::default() else {
+            return Default::default();
+        };
+        ["close", "minimize", "maximize", "restore"]
+            .into_iter()
+            .filter_map(|name| {
+                let icon =
+                    theme.lookup_icon(&format!("window-{name}-symbolic"), 16, gtk::IconLookupFlags::FORCE_SVG)?;
+                let path = icon.filename().filter(|path| path.extension().is_some_and(|ext| ext == "svg"))?;
+                Some((name.to_owned(), std::fs::read_to_string(path).ok()?))
+            })
+            .collect()
+    }
+    #[cfg(not(target_os = "linux"))]
+    Default::default()
+}
+
+/// Right click on the page header: the window manager's window menu (minimize,
+/// move, always on top, ...), like on a native title bar. `x`/`y`: position in
+/// the page. Linux only; on macOS and Windows the page shows no menu there.
+#[tauri::command]
+fn show_window_menu(window: tauri::WebviewWindow, x: f64, y: f64) {
+    #[cfg(target_os = "linux")]
+    window_menu(&window, x, y);
+    #[cfg(not(target_os = "linux"))]
+    let _ = (window, x, y);
+}
+
+/// GTK opens the window menu from a mouse event, as for its own title bars. The
+/// click arrived in the web view, so a right-button press at the same spot is
+/// built here. The window manager takes the position from it (X11), or from the
+/// seat's last press (Wayland).
+#[cfg(target_os = "linux")]
+fn window_menu(window: &tauri::WebviewWindow, x: f64, y: f64) {
+    use gtk::gdk::ffi as gdk_ffi;
+    use gtk::glib::translate::ToGlibPtr;
+    use gtk::prelude::*;
+
+    let (Ok(gtk_window), Ok(vbox)) = (window.gtk_window(), window.default_vbox()) else {
+        return;
+    };
+    let Some(gdk_window) = gtk_window.window() else {
+        return;
+    };
+    let Some(device) = gdk_window.display().default_seat().and_then(|seat| seat.pointer()) else {
+        return;
+    };
+    // Page → window coordinates: the window also holds GTK's shadow
+    let Some((wx, wy)) = vbox.translate_coordinates(&gtk_window, x as i32, y as i32) else {
+        return;
+    };
+    let (_, ox, oy) = gdk_window.origin();
+    // SAFETY: a fresh event, filled in as a button press and freed after use.
+    // It holds its own reference to the window, which `gdk_event_free` releases.
+    unsafe {
+        let event = gdk_ffi::gdk_event_new(gdk_ffi::GDK_BUTTON_PRESS);
+        let button = &mut (*event).button;
+        button.window = gdk_window.to_glib_full();
+        button.x = wx.into();
+        button.y = wy.into();
+        button.x_root = (ox + wx).into();
+        button.y_root = (oy + wy).into();
+        button.button = 3;
+        gdk_ffi::gdk_event_set_device(event, device.to_glib_none().0);
+        gdk_ffi::gdk_window_show_window_menu(gdk_window.to_glib_none().0, event);
+        gdk_ffi::gdk_event_free(event);
+    }
+}
+
+/// Linux: the title bar buttons set in the desktop, e.g. "appmenu:minimize,maximize,close"
+/// (GNOME's button-layout). Sync command, so it runs on the main thread like GTK needs.
+#[tauri::command]
+fn decoration_layout() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::*;
+        gtk::Settings::default()?.gtk_decoration_layout().map(Into::into)
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
 #[tauri::command]
 fn open_camera(app: AppHandle, state: State<AppState>, id: String) {
     let Some(camera) = state.scanner.get_by_id(&id) else { return };
@@ -162,24 +253,87 @@ fn macos_menu(handle: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>
     Menu::with_items(handle, &[&app_menu, &edit_menu])
 }
 
+/// Rounded like the page (`.os-linux #app` in styles.css), square where the
+/// window touches the screen edges.
+#[cfg(target_os = "linux")]
+const CSD_CSS: &str = "
+    decoration { border-radius: 12px; }
+    .maximized decoration, .fullscreen decoration, .tiled decoration, .tiled-top decoration,
+    .tiled-right decoration, .tiled-bottom decoration, .tiled-left decoration { border-radius: 0; }
+";
+
+/// Client-side decorations like GNOME apps: with an own (invisible) title bar,
+/// GTK draws the window frame itself, with shadow, resize borders and cursors.
+/// The page header acts as the title bar. GTK only switches to this before the
+/// window is shown, so it starts hidden (tauri.linux.conf.json). Its background
+/// is transparent there, so the page's rounded corners show.
+///
+/// Not via Tauri's `transparent`: that makes the window app-paintable, and GTK
+/// then skips drawing the frame and its shadow.
+#[cfg(target_os = "linux")]
+fn client_side_decorations(window: &tauri::WebviewWindow) {
+    use gtk::prelude::*;
+
+    match window.gtk_window() {
+        Ok(gtk_window) => {
+            if let Some(screen) = GtkWindowExt::screen(&gtk_window) {
+                // Transparent corners and shadow need an RGBA visual (None without compositor)
+                gtk_window.set_visual(screen.rgba_visual().as_ref());
+                let css = gtk::CssProvider::new();
+                if css.load_from_data(CSD_CSS.as_bytes()).is_ok() {
+                    gtk::StyleContext::add_provider_for_screen(&screen, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+                }
+            }
+            let titlebar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            // Stays hidden, also when the window is shown with `show_all`
+            titlebar.set_no_show_all(true);
+            gtk_window.set_titlebar(Some(&titlebar));
+        }
+        Err(err) => eprintln!("Cannot set up the window frame: {err}"),
+    }
+    // Title bar buttons changed in the desktop settings: the page updates its buttons
+    if let Some(settings) = gtk::Settings::default() {
+        let window = window.clone();
+        settings.connect_gtk_decoration_layout_notify(move |settings| {
+            let layout: Option<String> = settings.gtk_decoration_layout().map(Into::into);
+            if let Err(err) = window.emit("window:decoration-layout", layout) {
+                eprintln!("Cannot send event to the window: {err}");
+            }
+        });
+    }
+    if let Err(err) = window.show() {
+        eprintln!("Cannot show the window: {err}");
+    }
+}
+
+/// Native Wayland, also in the AppImage, whose GTK hook sets `GDK_BACKEND=x11`.
 /// GTK3 (and so WebKitGTK in Tauri 2) only knows integer scales on Wayland: at
 /// a desktop scale of e.g. 1.1 it renders at 2 and the compositor shrinks the
-/// image, which makes thin text grainy. Via XWayland, WebKit renders at the
-/// fractional scale itself (KDE's default "apply scaling themselves").
-/// `ECM_NATIVE_WAYLAND=1` keeps native Wayland.
+/// image, which can make thin text grainy. KDE lets XWayland apps render at the
+/// fractional scale themselves (default "apply scaling themselves"), so there
+/// `ECM_XWAYLAND=1` gives sharper text. GNOME scales XWayland apps up from 1,
+/// which is blurrier than native Wayland.
 #[cfg(target_os = "linux")]
-fn prefer_xwayland() {
-    let xwayland = std::env::var_os("WAYLAND_DISPLAY").is_some() && std::env::var_os("DISPLAY").is_some();
-    if xwayland && std::env::var("ECM_NATIVE_WAYLAND").is_err() {
-        // SAFETY: called first thing in `run`, before any other thread exists
-        unsafe { std::env::set_var("GDK_BACKEND", "x11") };
+fn choose_display_backend() {
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        return;
     }
+    let xwayland = std::env::var("ECM_XWAYLAND").is_ok_and(|v| v == "1") && std::env::var_os("DISPLAY").is_some();
+    let backend = if xwayland {
+        "x11"
+    } else if appimage::appdir().is_some() {
+        "wayland,x11"
+    } else {
+        return; // GTK's default (Wayland first), or the user's GDK_BACKEND
+    };
+    // SAFETY: called first thing in `run`, before any other thread exists
+    unsafe { std::env::set_var("GDK_BACKEND", backend) };
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "linux")]
-    prefer_xwayland();
+    choose_display_backend();
 
     let demo = std::env::args().any(|a| a == "--demo") || std::env::var("ECM_DEMO").is_ok_and(|v| v == "1");
 
@@ -189,12 +343,19 @@ pub fn run() {
 
     builder
         .setup(move |app| {
-            // The configured background is the dark ground; in light mode it
-            // would flash before the page paints (ground colors: styles.css)
-            if let Some(window) = app.get_webview_window("main")
+            #[cfg(target_os = "linux")]
+            if let Some(window) = app.get_webview_window("main") {
+                client_side_decorations(&window);
+            }
+
+            // The configured background is the dark one; in light mode it
+            // would flash before the page paints (--bg in styles.css).
+            // Not on Linux: its background is transparent for the rounded corners (tauri.linux.conf.json)
+            if !cfg!(target_os = "linux")
+                && let Some(window) = app.get_webview_window("main")
                 && let Ok(tauri::Theme::Light) = window.theme()
             {
-                let _ = window.set_background_color(Some(tauri::window::Color(0xec, 0xec, 0xec, 0xff)));
+                let _ = window.set_background_color(Some(tauri::window::Color(0xf6, 0xf6, 0xf6, 0xff)));
             }
 
             let trust_file = trust::default_file().ok_or("no config directory")?;
@@ -224,6 +385,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_cameras,
+            decoration_layout,
+            window_icons,
+            show_window_menu,
             open_camera,
             prepare_set_ip,
             trust_camera,

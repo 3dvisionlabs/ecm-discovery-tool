@@ -1,5 +1,5 @@
 import './styles.css';
-import { api } from './api';
+import { api, appWindow } from './api';
 import { Camera, CameraStatus, IdentifyResult, PrepareSetIpResult, SetIpResult } from './shared/types';
 import { FDP_CLIENT_VERSIONS, NetConfig, NetState, validateConfig, stripPrefix } from './shared/fdp';
 import { statusMessage } from './shared/messages';
@@ -17,6 +17,87 @@ const ICON_IDENTIFY = `
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
     <path d="M8 21v-5a4 4 0 0 1 8 0v5M6 21h12M12 3v3M5.6 7.6l2 2M18.4 7.6l-2 2M3 15h2M19 15h2"></path>
   </svg>`;
+
+// --- Header as title bar: Linux (GTK client-side decorations, app/src/lib.rs)
+// and Windows (tauri.windows.conf.json) have no system title bar and get own
+// window buttons, macOS puts the traffic lights onto the header
+// (tauri.macos.conf.json) ---
+
+const root = document.documentElement;
+const ua = navigator.userAgent;
+const os = ua.includes('Windows') ? 'windows' : ua.includes('Mac OS') ? 'macos' : 'linux';
+root.classList.add(`os-${os}`);
+
+function dragByHeader(): void {
+  document.querySelector('header')!.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || (e.target as Element).closest('button')) return;
+    void (e.detail === 2 ? appWindow.toggleMaximize() : appWindow.startDragging());
+  });
+}
+
+dragByHeader();
+
+if (os !== 'macos') {
+  root.classList.add('frameless');
+  const syncMaximized = () => appWindow.isMaximized().then(m => root.classList.toggle('maximized', m));
+  void syncMaximized();
+  void appWindow.onResized(syncMaximized);
+
+  $('win-controls-left').classList.remove('hidden');
+  $('win-controls-right').classList.remove('hidden');
+  $('win-minimize').addEventListener('click', () => void appWindow.minimize());
+  $('win-maximize').addEventListener('click', () => void appWindow.toggleMaximize());
+  $('win-close').addEventListener('click', () => void appWindow.close());
+}
+
+if (os === 'linux') {
+  // The icon theme's own window button icons, in place of ours
+  const ownIcons: Record<string, Element | null> = {
+    close: document.querySelector('#win-close svg'),
+    minimize: document.querySelector('#win-minimize svg'),
+    maximize: document.querySelector('#win-maximize .icon-maximize'),
+    restore: document.querySelector('#win-maximize .icon-restore'),
+  };
+  void api.windowIcons().then((icons) => {
+    for (const [name, svg] of Object.entries(icons)) {
+      const own = ownIcons[name];
+      if (!own) continue;
+      const icon = document.createElement('span');
+      icon.className = `theme-icon ${own.getAttribute('class') ?? ''}`;
+      icon.style.setProperty('--icon', `url("data:image/svg+xml,${encodeURIComponent(svg)}")`);
+      own.replaceWith(icon);
+    }
+  });
+
+  // Window buttons where the desktop puts them, also when changed while the app
+  // runs. GTK's decoration layout is "left:right" with buttons in order, e.g.
+  // "appmenu:close" (GNOME default), "close,minimize,maximize:" or
+  // "icon:minimize,maximize,close". Entries without a button here (icon, menu,
+  // appmenu, spacer) are skipped; buttons not listed are removed.
+  const header = document.querySelector('header')!;
+  const buttons: Partial<Record<string, HTMLElement>> = {
+    minimize: $('win-minimize'), maximize: $('win-maximize'), close: $('win-close'),
+  };
+  const applyLayout = (layout: string | null) => {
+    const [left = '', right = ''] = (layout ?? ':close').split(':');
+    for (const [side, names] of [['left', left], ['right', right]] as const) {
+      const placed = names.split(',').map(name => buttons[name.trim()]).filter(b => b !== undefined);
+      $(`win-controls-${side}`).replaceChildren(...placed);
+      header.classList.toggle(`controls-${side}`, placed.length > 0);
+    }
+  };
+  applyLayout(null);
+  void api.onDecorationLayout(applyLayout).then(() => api.decorationLayout()).then(applyLayout);
+}
+
+// Right click: no browser menu (Back, Reload, ...). Text fields and selected
+// text keep their edit menu; on Linux the header opens the system's window menu.
+document.addEventListener('contextmenu', (e) => {
+  const target = e.target as Element;
+  if (target.closest('input, textarea') || window.getSelection()?.toString()) return;
+  e.preventDefault();
+  if (os === 'linux' && target.closest('header')) api.showWindowMenu(e.clientX, e.clientY);
+});
 
 // --- Camera list ---
 
@@ -77,7 +158,7 @@ function render(): void {
     const setIpUnavailable = setIpUnavailableReason(info, versionHint);
     const preparing = preparingId === camera.id;
     const flashing = identifying.has(camera.id);
-    const needsFix = camera.status === 'other-subnet' || camera.status === 'unreachable';
+    const offline = camera.status === 'offline';
 
     const row = document.createElement('div');
     row.className = `camera-row status-${camera.status}`;
@@ -106,9 +187,9 @@ function render(): void {
             ? ' disabled title="The camera LED is flashing"'
             : ' title="Identify (flash LED)"'}>${ICON_IDENTIFY}</button>`
           : ''}
-        <button class="btn setip-btn${setIpUnavailable ? ' unavailable' : needsFix ? ' primary' : ''}"${setIpUnavailable
+        <button class="btn setip-btn${setIpUnavailable ? ' unavailable' : ''}"${setIpUnavailable
           ? ` title="${escapeHtml(setIpUnavailable)}"`
-          : ''}${preparing ? ' disabled' : ''}>${preparing ? 'Contacting...' : 'Change IP'}</button>
+          : ''}${preparing || offline ? ' disabled' : ''}>${preparing ? 'Contacting...' : 'Change IP'}</button>
         <button class="btn primary open-btn"${camera.online ? '' : ' disabled'}>Open</button>
       </div>
     `;
@@ -432,15 +513,19 @@ function confirmTrust(camera: Camera, res: PrepareSetIpResult): Promise<boolean>
     ? `<p class="trust-text">The key of this camera differs from the one you trusted before. This is expected
         after a factory reset of the camera. Otherwise, another device on the network may be pretending to be
         this camera.</p>
-      <p class="trust-text"><strong>Only continue if you know that the camera was reset.</strong></p>
+      <p class="trust-text">The camera's web interface shows its fingerprint under
+        <strong>Admin → Network → Discovery Tool</strong>.</p>
+      <p class="trust-text"><strong>Only continue if the camera's web interface shows the new
+        fingerprint.</strong></p>
       <div class="trust-box danger">
         <p>Previously trusted:</p><code>${escapeHtml(res.pinnedFingerprint ?? '')}</code>
-        <p>Now:</p><code>${fp}</code>
+        <p>New:</p><code>${fp}</code>
       </div>`
-    : `<p class="trust-text">This PC has not changed settings on this camera before. The app remembers the
-        camera's key and warns you if it ever changes, for example if another device on the network pretends to
-        be this camera.</p>
-      <div class="trust-box info"><p>Key fingerprint:</p><code>${fp}</code></div>`;
+    : `<p class="trust-text">This PC has not changed settings on this camera before. Check that the camera's web
+        interface shows the same fingerprint under <strong>Admin → Network → Discovery Tool</strong>.</p>
+      <p class="trust-text">The app remembers the camera's key and warns you if it ever changes, for example if
+        another device on the network pretends to be this camera.</p>
+      <div class="trust-box info"><p>Device key fingerprint:</p><code>${fp}</code></div>`;
   trustAccept.textContent = changed ? 'Trust new key' : 'Trust camera';
   trustAccept.className = changed ? 'btn danger' : 'btn primary';
 
@@ -510,6 +595,7 @@ function openSetIpDialog(camera: Camera, res: PrepareSetIpResult): void {
     endForm();
     showMessage(res.error ?? 'The camera could not be contacted.', 'error');
     dialog.showModal();
+    dialog.focus();
     return;
   }
 
@@ -518,6 +604,8 @@ function openSetIpDialog(camera: Camera, res: PrepareSetIpResult): void {
   renderSuggestion(camera, res.suggestion);
   updateApply();
   dialog.showModal();
+  // Focus the dialog, not its first control (Static), which would show a focus ring
+  dialog.focus();
   dialog.scrollTop = 0;
 }
 

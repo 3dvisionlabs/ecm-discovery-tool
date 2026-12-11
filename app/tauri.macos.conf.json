@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Edge Camera Discovery",
+        "width": 760,
+        "height": 700,
+        "minWidth": 480,
+        "minHeight": 360,
+        "backgroundColor": "#151C28",
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 20, "y": 26 }
+      }
+    ]
+  }
+}
